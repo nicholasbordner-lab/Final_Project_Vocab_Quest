@@ -13,7 +13,6 @@ MODEL_NAME = "gemini-3.5-flash-lite"
 con = sqlite3.connect("vocabulary_quest.db")
 cur = con.cursor()
 
-vocabulary = []
 current_session_id = None
 
 
@@ -167,6 +166,8 @@ Do not include numbering, headings, markdown, or extra | characters.
                 "Please try again."
             )
 
+        output.delete("1.0", tk.END)
+
         score = 0
         results = []
 
@@ -219,7 +220,7 @@ Do not include numbering, headings, markdown, or extra | characters.
 
         save_score(current_session_id, score, len(questions))
 
-        output.delete("1.0", tk.END)
+        
         output.insert(tk.END, f"Quiz results\nYourScore: {score}/{len(questions)}\n\n"
             + "\n\n".join(results),
         )
