@@ -1,0 +1,451 @@
+# Final Project: Vocabulary Quest
+# Author: Nicholas Bordner
+# Date: 2026-12-12
+
+import json
+import sqlite3
+import tkinter as tk
+from tkinter import messagebox, scrolledtext, simpledialog
+from google import genai
+
+MODEL_NAME = "gemini-3.5-flash-lite"
+
+con = sqlite3.connect("vocabulary_quest.db")
+cur = con.cursor()
+
+vocabulary = []
+current_session_id = None
+
+
+
+#GEMINI FUNCTIONS
+def ask_gemini(prompt, api_key):
+    """
+    Send a prompt to Gemini and return its text response.
+    """
+    
+    client = genai.Client(api_key=api_key)
+
+    try:
+        response = client.models.generate_content(
+            model=MODEL_NAME,
+            contents=prompt,
+        )
+
+        if not response.text:
+            raise ValueError("Gemini returned an empty response.")
+
+        return response.text
+    finally:
+        client.close()
+
+
+
+def generate_vocabulary():
+    """
+    Ask Gemini for ten words, display them, and save them.
+    """
+
+    global vocabulary, current_session_id
+
+    language = language_input.get().strip()
+    topic = topic_input.get().strip()
+    api_key = key_input.get().strip()
+
+    if not language or not topic or not api_key:
+        messagebox.showerror(
+            "Missing information",
+            "Enter a language, topic, and/or Gemini API key.",
+        )
+        return
+
+    prompt = f"""
+Create exactly 10 beginner vocabulary entries for learning {language}.
+The topic is {topic}.
+
+Return exactly 10 lines. Use this format:
+word|English translation|example sentence|English sentence translation
+
+Do not include numbering, headings, markdown, or extra | characters.
+"""
+
+    try:
+        response_text = ask_gemini(prompt, api_key)
+        vocabulary = parse_vocabulary(response_text)
+
+        if len(vocabulary) != 10:
+            raise ValueError(
+                f"Gemini returned {len(vocabulary)} entries instead of 10. "
+                "Please try again."
+            )
+
+
+        current_session_id = save_vocabulary(language, topic, vocabulary)
+
+        output.delete("1.0", tk.END)
+        output.insert(tk.END, f"Language: {language}\nTopic: {topic}\n\n")
+
+        for number, entry in enumerate(vocabulary, start=1):
+            output.insert(
+                tk.END,
+                f"{number}. {entry['word']} — {entry['translation']}\n"
+                f"   Example: {entry['example']}\n"
+                f"   Translation: {entry['example_translation']}\n\n",
+            )
+
+        generate_button.config(state=tk.DISABLED)
+        quiz_button.config(state=tk.NORMAL)
+
+    except Exception as error:
+        messagebox.showerror("Gemini error", str(error))
+
+
+
+def parse_vocabulary(response_text):
+    """
+    Turn Gemini's vocabulary lines into dictionaries.
+    """
+
+    words = []
+
+    for line in response_text.splitlines():
+        parts = line.split("|", 3)
+
+        if len(parts) == 4:
+            words.append(
+                {
+                    "word": parts[0],
+                    "translation": parts[1],
+                    "example": parts[2],
+                    "example_translation": parts[3],
+                }
+            )
+
+    return words
+
+
+
+
+def take_quiz():
+    """
+    Ask Gemini for five questions, quiz the user, and calculate the score.
+    """
+
+    if not vocabulary or current_session_id is None:
+        messagebox.showerror(
+            "No vocabulary",
+            "Generate vocabulary before taking a quiz.",
+        )
+        return
+
+    api_key = key_input.get().strip()
+
+    vocab_text = "\n".join(
+        f"{entry['word']} means {entry['translation']}. "
+        f"Example: {entry['example']}"
+        for entry in vocabulary
+    )
+
+    prompt = f"""
+Create exactly 5 multiple-choice questions based on this vocabulary:
+{vocab_text}
+
+Return exactly 5 lines in this format:
+question|choice A|choice B|choice C|choice D|correct letter|short explanation
+
+Use A, B, C, or D for the correct letter.
+Do not include numbering, headings, markdown, or extra | characters.
+"""
+
+    try:
+        response_text = ask_gemini(prompt, api_key)
+        questions = parse_quiz(response_text)
+
+        if len(questions) != 5:
+            raise ValueError(
+                f"Gemini returned {len(questions)} questions instead of 5. "
+                "Please try again."
+            )
+
+        score = 0
+        results = []
+
+        for number, question in enumerate(questions, start=1):
+            choices = question["choices"]
+
+            question_text = (
+                f"{question['question']}\n\n"
+                f"A. {choices['A']}\n"
+                f"B. {choices['B']}\n"
+                f"C. {choices['C']}\n"
+                f"D. {choices['D']}\n\n"
+                "Type A, B, C, or D:"
+            )
+
+            user_answer = ""
+
+            while user_answer not in ["A", "B", "C", "D"]:
+                user_answer = simpledialog.askstring(
+                    f"Quiz question {number}",
+                    question_text,
+                    parent=root,
+                )
+
+                if user_answer is None:  # Cancelled quiz
+                    return
+
+                user_answer = user_answer.strip().upper()
+
+            correct_answer = question["answer"]
+
+            result = question_text + f"\nYour answer: {user_answer}\n"
+
+            if user_answer == correct_answer:
+                score += 1
+                result+=("Correct!")
+            else:
+                correct_text = choices[correct_answer]
+                result+=(
+                    f"Incorrect. The answer was "
+                    f"{correct_answer}. {correct_text}"
+                )
+
+            results.append(
+                f"{number}. {result}\n{question['explanation']}"
+            )
+
+        quiz_button.config(state=tk.DISABLED)
+        generate_button.config(state=tk.NORMAL)
+
+        save_score(current_session_id, score, len(questions))
+
+        output.delete("1.0", tk.END)
+        output.insert(tk.END, f"Quiz results\nYourScore: {score}/{len(questions)}\n\n"
+            + "\n\n".join(results),
+        )
+
+    except Exception as error:
+        messagebox.showerror("Quiz error", str(error))
+
+
+#SQLITE FUNCTIONS
+def setup_database():
+    """
+    Create the SQLite table to store study sessions (if it does not already exist).
+    """
+
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS sessions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            language TEXT,
+            topic TEXT,
+            vocabulary TEXT,
+            score INTEGER,
+            total INTEGER
+        )
+        """
+    )
+
+
+def save_vocabulary(language, topic, words):
+    """
+    Save a vocabulary list and return its database ID.
+    """
+
+    words_text = json.dumps(words)
+
+    cur.execute(
+        """
+        INSERT INTO sessions (language, topic, vocabulary)
+        VALUES (?, ?, ?)
+        """,
+        (language, topic, words_text),
+    )
+    return cur.lastrowid
+
+
+def save_score(session_id, score, total):
+    """
+    Save the quiz score for a study session.
+    """
+
+    cur.execute(
+        "UPDATE sessions SET score = ?, total = ? WHERE id = ?",
+        (score, total, session_id),
+    )
+
+
+def parse_quiz(response_text):
+    """
+    Turn Gemini's quiz lines into dictionaries.
+    """
+
+    questions = []
+
+    for line in response_text.splitlines():
+        parts = line.split("|", 6)
+
+        if len(parts) == 7:
+            question, choice_a, choice_b, choice_c, choice_d, answer, explanation = [
+                part.strip() for part in parts
+            ]
+
+            answer = answer.upper()
+
+            if answer in ("A", "B", "C", "D"):
+                questions.append(
+                    {
+                        "question": question,
+                        "choices": {
+                            "A": choice_a,
+                            "B": choice_b,
+                            "C": choice_c,
+                            "D": choice_d,
+                        },
+                        "answer": answer,
+                        "explanation": explanation,
+                    }
+                )
+
+    return questions
+
+
+
+
+def review_saved_results():
+    """
+    Show previously saved vocabulary and quiz scores.
+    """ 
+
+    rows = cur.execute(
+            """
+            SELECT language, topic, vocabulary, score, total
+            FROM sessions
+            ORDER BY id DESC
+            """
+    ).fetchall()
+
+    if not rows:
+        messagebox.showinfo("Saved results", "No saved results yet.")
+        return
+
+    history_window = tk.Toplevel(root)
+    history_window.title("Saved Results")
+    history_window.geometry("650x500")
+
+    history_text = scrolledtext.ScrolledText(
+        history_window,
+        wrap=tk.WORD,
+        width=75,
+        height=28,
+    )
+    history_text.pack(fill="both", expand=True, padx=10, pady=10)
+
+    for language, topic, words_text, score, total in rows:
+        saved_words = json.loads(words_text)
+
+        if score is None:
+            score_text = "Quiz not taken"
+        else:
+            score_text = f"Quiz score: {score}/{total}"
+
+        history_text.insert(
+            tk.END,
+            f"Language: {language} | Topic: {topic}\n"
+            f"{score_text}\nVocabulary:\n",
+        )
+
+        for entry in saved_words:
+            history_text.insert(
+                tk.END,
+                f"  {entry['word']} — {entry['translation']}\n",
+            )
+
+        history_text.insert(tk.END, "\n")
+
+
+def main():
+    """
+    Create the Tkinter window and start the application.
+    """
+    
+    global root, language_input, topic_input, key_input, output, generate_button, quiz_button
+
+    setup_database()
+
+
+    root = tk.Tk()
+    root.title("Vocabulary Quest")
+    root.geometry("750x620")
+
+
+    tk.Label(root, text="Language:").grid(
+        row=0, column=0, sticky="w", padx=8, pady=5
+    )
+    language_input = tk.Entry(root, width=40)
+    language_input.grid(row=0, column=1, sticky="ew", padx=8, pady=5)
+    language_input.insert(0, "Spanish")
+
+
+    tk.Label(root, text="Topic:").grid(
+        row=1, column=0, sticky="w", padx=8, pady=5
+    )
+    topic_input = tk.Entry(root, width=40)
+    topic_input.grid(row=1, column=1, sticky="ew", padx=8, pady=5)
+    topic_input.insert(0, "Food")
+
+
+    tk.Label(root, text="Gemini API key:").grid(
+        row=2, column=0, sticky="w", padx=8, pady=5
+    )
+    key_input = tk.Entry(root, width=40, show="*")
+    key_input.grid(row=2, column=1, sticky="ew", padx=8, pady=5)
+
+    button_frame = tk.Frame(root)
+    button_frame.grid(row=3, column=0, columnspan=2, pady=8)
+
+
+    generate_button = tk.Button(
+        button_frame,
+        text="Generate Vocabulary",
+        command=generate_vocabulary,
+    )
+    generate_button.grid(row=0, column=0, padx=5)
+
+
+    quiz_button = tk.Button(
+        button_frame,
+        text="Take Quiz",
+        command=take_quiz,
+        state=tk.DISABLED,
+    )
+    quiz_button.grid(row=0, column=1, padx=5)
+
+
+    review_button = tk.Button(
+        button_frame,
+        text="Review Saved Results",
+        command=review_saved_results,
+    )
+
+    review_button.grid(row=0, column=2, padx=5)
+
+
+    output = scrolledtext.ScrolledText(
+        root,
+        wrap=tk.WORD,
+        width=85,
+        height=28,
+    )
+    output.grid(
+        row=4, column=0, columnspan=2, sticky="nsew", padx=8, pady=8
+    )
+
+    root.columnconfigure(1, weight=1)
+    root.rowconfigure(4, weight=1)
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()
