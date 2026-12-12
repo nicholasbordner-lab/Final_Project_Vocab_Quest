@@ -387,7 +387,6 @@ def main():
     )
     language_input = tk.Entry(root, width=40)
     language_input.grid(row=0, column=1, sticky="ew", padx=8, pady=5)
-    language_input.insert(0, "Spanish")
 
 
     tk.Label(root, text="Topic:").grid(
@@ -395,7 +394,6 @@ def main():
     )
     topic_input = tk.Entry(root, width=40)
     topic_input.grid(row=1, column=1, sticky="ew", padx=8, pady=5)
-    topic_input.insert(0, "Food")
 
 
     tk.Label(root, text="Gemini API key:").grid(
