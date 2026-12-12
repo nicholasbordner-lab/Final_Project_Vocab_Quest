@@ -92,8 +92,8 @@ Do not include numbering, headings, markdown, or extra | characters.
                 f"   Translation: {entry['example_translation']}\n\n",
             )
 
-        generate_button.config(state=tk.DISABLED)
-        quiz_button.config(state=tk.NORMAL)
+        generate_button.config(state=tk.DISABLED) #prevents generating new vocab before quiz is taken
+        quiz_button.config(state=tk.NORMAL) #activates quiz button after vocab is generated
 
     except Exception as error:
         messagebox.showerror("Gemini error", str(error))
@@ -166,7 +166,7 @@ Do not include numbering, headings, markdown, or extra | characters.
                 "Please try again."
             )
 
-        output.delete("1.0", tk.END)
+        output.delete("1.0", tk.END) #clears the output box to hide answers during the quiz
 
         score = 0
         results = []
@@ -192,7 +192,7 @@ Do not include numbering, headings, markdown, or extra | characters.
                     parent=root,
                 )
 
-                if user_answer is None:  # Cancelled quiz
+                if user_answer is None:  #cancelled quiz
                     return
 
                 user_answer = user_answer.strip().upper()
@@ -215,12 +215,10 @@ Do not include numbering, headings, markdown, or extra | characters.
                 f"{number}. {result}\n{question['explanation']}"
             )
 
-        quiz_button.config(state=tk.DISABLED)
-        generate_button.config(state=tk.NORMAL)
+        quiz_button.config(state=tk.DISABLED) #disables quiz button after quiz is taken
+        generate_button.config(state=tk.NORMAL) #re-enables generate button after quiz is taken
 
         save_score(current_session_id, score, len(questions))
-
-        
         output.insert(tk.END, f"Quiz results\nYourScore: {score}/{len(questions)}\n\n"
             + "\n\n".join(results),
         )
@@ -263,7 +261,9 @@ def save_vocabulary(language, topic, words):
         """,
         (language, topic, words_text),
     )
+    con.commit() 
     return cur.lastrowid
+
 
 
 def save_score(session_id, score, total):
@@ -275,6 +275,7 @@ def save_score(session_id, score, total):
         "UPDATE sessions SET score = ?, total = ? WHERE id = ?",
         (score, total, session_id),
     )
+    con.commit()
 
 
 def parse_quiz(response_text):
